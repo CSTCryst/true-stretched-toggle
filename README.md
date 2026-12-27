@@ -13,6 +13,7 @@ Press **F12** to go stretched. Press it again to go back to native.
   - Mode: **Full-screen**
   - Scaling device: **Display** by default, or **GPU**
 - Lets you bind any key, key combo or mouse side button
+- Can stretch only while you are in a game and go back to native when you alt-tab or quit
 - Can start with Windows, start minimized and play a sound when it switches
 - Remembers all your choices
 - Goes back to native when you close it
@@ -37,9 +38,14 @@ Your choices are saved in `%APPDATA%\TrueStretchedToggle\settings.json`, so they
 
 | Option | What it does |
 |---|---|
+| Only in game | Stretches while a listed game is focused and returns to native when you leave it. The hotkey pauses and resumes this |
 | Start with Windows | Opens the app when you sign in. If you move the exe, open it once so Windows gets the new location |
 | Start minimized | Opens in the taskbar instead of on screen |
 | Play a sound when switching | Plays the Windows alert sound on each switch |
+
+VALORANT, CS2 and Fortnite are in the game list already. To add another, open the game, click **Games** and pick it from the list.
+
+**Only in game** works best with windowed fullscreen. Exclusive fullscreen games may minimize when the desktop resolution changes.
 
 Before deleting the app, turn off **Start with Windows**.
 
@@ -72,7 +78,7 @@ The list shows what your driver offers. Create a custom resolution in the NVIDIA
 
 ## Is it safe with anti-cheat?
 
-The app does not read, change or inject into any game. It uses the Windows display API and NVIDIA's driver API, and checks whether your hotkey is pressed. It has not been reviewed or approved by any game or anti-cheat company, so use it at your own risk.
+The app does not read, change or inject into any game. It uses the Windows display API and NVIDIA's driver API, checks whether your hotkey is pressed and, for **Only in game**, looks up the name of the focused program in the Windows process list. It has not been reviewed or approved by any game or anti-cheat company, so use it at your own risk.
 
 ## Run from source
 

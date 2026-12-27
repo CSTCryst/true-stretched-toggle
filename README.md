@@ -1,8 +1,8 @@
-# True Stretched Toggle
+# TST: True Stretched Toggle
 
 Switch your desktop between native and stretched resolution with one key, for NVIDIA GPUs on Windows. Made for playing stretched in games like VALORANT, Counter-Strike and Fortnite without digging through the NVIDIA App every time.
 
-![True Stretched Toggle window](screenshot.png)
+![TST window](screenshot.png)
 
 Press **F12** to go stretched. Press it again to go back to native.
 
@@ -20,7 +20,7 @@ Press **F12** to go stretched. Press it again to go back to native.
 
 ## Download
 
-Get `TrueStretchedToggle.exe` from the [latest release](../../releases/latest) and run it. Python is not needed.
+Get `TST.exe` from the [latest release](../../releases/latest) and run it. Python is not needed.
 
 The exe is not code-signed, so Windows SmartScreen may warn about an unknown publisher. If you would rather not run it, use the source below.
 
@@ -98,7 +98,7 @@ To build the exe:
 
 ```powershell
 pip install pyinstaller
-python -m PyInstaller --onefile --windowed --name TrueStretchedToggle --icon icon.ico --add-data "icon.ico;." res_toggle.pyw
+python -m PyInstaller --onefile --windowed --name TST --icon icon.ico --add-data "icon.ico;." res_toggle.pyw
 ```
 
 ## License

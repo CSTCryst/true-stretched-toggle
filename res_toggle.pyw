@@ -1,4 +1,4 @@
-"""True Stretched Toggle: switch between native and stretched resolution with a hotkey.
+"""TST (True Stretched Toggle): switch between native and stretched resolution with a hotkey.
 
 Also sets NVIDIA scaling to full-screen, performed on the display or the GPU.
 
@@ -25,7 +25,7 @@ SETTINGS_FILE = (Path(os.environ.get("APPDATA") or Path.home())
                  / "TrueStretchedToggle" / "settings.json")
 OLD_SETTINGS_FILE = APP_FILE.with_name("res_toggle_settings.json")  # v1.0.0
 ICON_FILE = Path(__file__).resolve().with_name("icon.ico")
-APP_NAME = "True Stretched Toggle"
+APP_NAME = "TST: True Stretched Toggle"
 DEFAULT_SIZE = (1440, 1080)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

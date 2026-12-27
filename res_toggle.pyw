@@ -10,16 +10,21 @@ Standard library only.
 import atexit
 import ctypes
 import json
+import os
 import sys
 import time
 import tkinter as tk
+import winreg
+import winsound
 from ctypes import wintypes as w
 from pathlib import Path
 from tkinter import ttk
 
-# A packaged exe unpacks to a temporary folder, so keep settings beside the exe.
 APP_FILE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve()
-SETTINGS_FILE = APP_FILE.with_name("res_toggle_settings.json")
+# Kept in the user profile so choices survive moving or updating the app.
+SETTINGS_FILE = (Path(os.environ.get("APPDATA") or Path.home())
+                 / "TrueStretchedToggle" / "settings.json")
+OLD_SETTINGS_FILE = APP_FILE.with_name("res_toggle_settings.json")  # v1.0.0
 ICON_FILE = Path(__file__).resolve().with_name("icon.ico")
 APP_NAME = "True Stretched Toggle"
 DEFAULT_SIZE = (1440, 1080)
@@ -97,16 +102,13 @@ def size_of(mode):
 
 
 def list_modes(device):
-    """Map (width, height) to its mode with the highest refresh rate."""
-    best, i = {}, 0
+    """Map (width, height) to {refresh rate: mode}."""
+    modes, i = {}, 0
     while (mode := read_mode(device, i)) is not None:
         i += 1
-        if mode.dmBitsPerPel != 32 or mode.dmDisplayFlags & DM_INTERLACED:
-            continue
-        old = best.get(size_of(mode))
-        if old is None or mode.dmDisplayFrequency > old.dmDisplayFrequency:
-            best[size_of(mode)] = mode
-    return best
+        if mode.dmBitsPerPel == 32 and not mode.dmDisplayFlags & DM_INTERLACED:
+            modes.setdefault(size_of(mode), {})[mode.dmDisplayFrequency] = mode
+    return modes
 
 
 def set_mode(device, mode, test=False):
@@ -255,14 +257,21 @@ class Toggler:
     def __init__(self):
         self.device, self.adapter = primary_display()
         self.modes = list_modes(self.device)
-        # The registry holds the saved Windows mode, even if a previous run
-        # was killed while the temporary resolution was active.
-        self.native = (read_mode(self.device, ENUM_REGISTRY)
-                       or read_mode(self.device, ENUM_CURRENT))
+        self.nvidia = self.nvidia_error = None
+        self.connect_nvidia()
+
+    def connect_nvidia(self):
         try:
             self.nvidia, self.nvidia_error = Nvidia(), None
         except RuntimeError as error:
-            self.nvidia, self.nvidia_error = None, str(error)
+            self.nvidia_error = str(error)
+
+    @property
+    def native(self):
+        # The registry holds the saved Windows mode, even if a previous run
+        # was killed while the temporary resolution was active.
+        return (read_mode(self.device, ENUM_REGISTRY)
+                or read_mode(self.device, ENUM_CURRENT))
 
     def is_native(self):
         return size_of(read_mode(self.device, ENUM_CURRENT)) == size_of(self.native)
@@ -274,6 +283,8 @@ class Toggler:
     def apply_scaling(self, flags=0):
         """Return an error message, or None on success."""
         if self.nvidia is None:
+            self.connect_nvidia()  # the driver may not be ready right after sign-in
+        if self.nvidia is None:
             return self.nvidia_error
         try:
             self.nvidia.set_fullscreen(self.device, flags)
@@ -283,15 +294,16 @@ class Toggler:
             return str(error)
         return None
 
-    def toggle(self, size):
-        """Switch and return a status message."""
+    def toggle(self, size, rate=None):
+        """Switch and return a status message. No rate means the highest."""
         if not self.is_native():
             self.restore()
             return "Native {}x{}".format(*size_of(self.native))
         if size == size_of(self.native):
             return "That is already the native resolution, pick another"
         self.apply_scaling(SAVE)  # saved while native, so it persists safely
-        mode = self.modes[size]
+        rates = self.modes[size]
+        mode = rates.get(rate) or rates[max(rates)]
         set_mode(self.device, mode)
         error = self.apply_scaling()  # the driver can keep scaling per mode
         text = f"Active {size[0]}x{size[1]} @ {mode.dmDisplayFrequency} Hz"
@@ -329,8 +341,66 @@ def hotkey_name(key, mods):
 
 
 # --------------------------------------------------------------------------
+# Start with Windows (current user only, no administrator rights needed)
+# --------------------------------------------------------------------------
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "TrueStretchedToggle"
+
+
+def startup_command():
+    if getattr(sys, "frozen", False):
+        return f'"{APP_FILE}"'
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    return f'"{pythonw}" "{APP_FILE}"'
+
+
+def startup_enabled():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, RUN_NAME)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def set_startup(enabled):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+        if enabled:
+            winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, startup_command())
+        elif startup_enabled():
+            winreg.DeleteValue(key, RUN_NAME)
+
+
+# --------------------------------------------------------------------------
 # GUI
 # --------------------------------------------------------------------------
+HIGHEST = "Highest available"
+
+
+def load_settings():
+    """Return saved settings, using the default for anything missing or invalid."""
+    data = {}
+    for file in (SETTINGS_FILE, OLD_SETTINGS_FILE):
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(data, dict):
+        data = {}
+    size, mods, key, rate = (data.get(k) for k in ("size", "mods", "key", "rate"))
+    if not (isinstance(key, int) and key in KEY_NAMES):
+        key, mods = VK_F12, []
+    return {
+        "size": tuple(size) if isinstance(size, list) else None,
+        "rate": rate if isinstance(rate, int) else None,
+        "key": key,
+        "mods": [m for m in MODIFIERS if m in mods] if isinstance(mods, list) else [],
+        "minimized": data.get("minimized") is True,
+        "sound": data.get("sound") is True,
+    }
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -338,7 +408,8 @@ class App:
         self.binding = False
         self.was_down = True  # ignore a key already held at startup
         self.last_toggle = 0.0
-        self.key, self.mods, saved_size = self.load()
+        self.settings = load_settings()
+        self.key, self.mods = self.settings["key"], self.settings["mods"]
 
         root.title(APP_NAME)
         try:
@@ -350,62 +421,109 @@ class App:
         frame = ttk.Frame(root, padding=16)
         frame.grid()
 
-        native = size_of(self.toggler.native)
-        self.sizes = {
-            f"{s[0]} x {s[1]}  ({m.dmDisplayFrequency} Hz)": s
-            for s, m in sorted(self.toggler.modes.items(), reverse=True) if s != native}
+        native = self.toggler.native
+        self.sizes = {f"{s[0]} x {s[1]}": s
+                      for s in sorted(self.toggler.modes, reverse=True)
+                      if s != size_of(native)}
         if not self.sizes:
             raise RuntimeError("The driver reports no other resolutions")
         labels = list(self.sizes)
-        smaller = next((t for t, s in self.sizes.items() if s < native), labels[0])
         by_size = {s: t for t, s in self.sizes.items()}
-        selected = by_size.get(saved_size) or by_size.get(DEFAULT_SIZE) or smaller
+        smaller = next((t for t, s in self.sizes.items() if s < size_of(native)), labels[0])
+        selected = by_size.get(self.settings["size"]) or by_size.get(DEFAULT_SIZE) or smaller
 
-        ttk.Label(frame, text="Native").grid(row=0, column=0, sticky="w", pady=4)
+        def label(row, text):
+            ttk.Label(frame, text=text).grid(
+                row=row, column=0, sticky="w", padx=(0, 16), pady=4)
+
+        label(0, "Native")
         ttk.Label(frame, text="{} x {}  ({} Hz)".format(
-            *native, self.toggler.native.dmDisplayFrequency)).grid(row=0, column=1, sticky="w")
+            *size_of(native), native.dmDisplayFrequency)).grid(row=0, column=1, sticky="w")
 
-        ttk.Label(frame, text="Switch to").grid(row=1, column=0, sticky="w", pady=4)
+        label(1, "Switch to")
         self.choice = tk.StringVar(value=selected)
         combo = ttk.Combobox(frame, textvariable=self.choice, values=labels,
-                             state="readonly", width=36)
+                             state="readonly", width=34)
         combo.grid(row=1, column=1, sticky="ew")
-        combo.bind("<<ComboboxSelected>>", lambda _event: self.save())
+        combo.bind("<<ComboboxSelected>>", self.size_changed)
 
-        ttk.Label(frame, text="Hotkey").grid(row=2, column=0, sticky="w", pady=4)
+        label(2, "Refresh rate")
+        self.rate = tk.StringVar()
+        self.rate_combo = ttk.Combobox(frame, textvariable=self.rate, state="readonly")
+        self.rate_combo.grid(row=2, column=1, sticky="ew")
+        self.rate_combo.bind("<<ComboboxSelected>>", self.rate_changed)
+        self.show_rates()
+
+        label(3, "Hotkey")
         self.bind_button = ttk.Button(frame, command=self.start_binding, takefocus=False,
                                       text=hotkey_name(self.key, self.mods))
-        self.bind_button.grid(row=2, column=1, sticky="ew")
+        self.bind_button.grid(row=3, column=1, sticky="ew")
 
-        ttk.Label(frame, text="Scaling").grid(row=3, column=0, sticky="w", padx=(0, 16), pady=4)
-        ttk.Label(frame, text="Full-screen, GPU, override on").grid(row=3, column=1, sticky="w")
+        label(4, "Scaling")
+        ttk.Label(frame, text="Full-screen, GPU, override on").grid(row=4, column=1, sticky="w")
+
+        self.startup = tk.BooleanVar(value=startup_enabled())
+        self.minimized = tk.BooleanVar(value=self.settings["minimized"])
+        self.sound = tk.BooleanVar(value=self.settings["sound"])
+        for row, text, variable, command in (
+                (5, "Start with Windows", self.startup, self.startup_changed),
+                (6, "Start minimized", self.minimized, self.save),
+                (7, "Play a sound when switching", self.sound, self.save)):
+            ttk.Checkbutton(frame, text=text, variable=variable, command=command,
+                            takefocus=False).grid(
+                row=row, column=0, columnspan=2, sticky="w", pady=(8 if row == 5 else 2, 2))
 
         ttk.Button(frame, text="Toggle now", command=self.toggle, takefocus=False).grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(12, 8))
+            row=8, column=0, columnspan=2, sticky="ew", pady=(12, 8))
         self.status = tk.StringVar(value="Ready. Keep this window open or minimized.")
         if self.toggler.nvidia_error:
             self.status.set(f"NVIDIA scaling unavailable: {self.toggler.nvidia_error}")
         ttk.Label(frame, textvariable=self.status, wraplength=300).grid(
-            row=5, column=0, columnspan=2, sticky="w")
+            row=9, column=0, columnspan=2, sticky="w")
 
+        if self.startup.get():
+            self.startup_changed()  # keep the path right if the app was moved
+        if self.minimized.get():
+            root.iconify()
         atexit.register(self.toggler.restore)
         self.poll()
 
-    @staticmethod
-    def load():
+    def size(self):
+        return self.sizes[self.choice.get()]
+
+    def show_rates(self):
+        """List the rates of the chosen resolution and select the saved one."""
+        rates = sorted(self.toggler.modes[self.size()], reverse=True)
+        self.rate_combo.config(values=[HIGHEST] + [f"{r} Hz" for r in rates])
+        wanted = self.settings["rate"]
+        self.rate.set(f"{wanted} Hz" if wanted in rates else HIGHEST)
+
+    def size_changed(self, _event=None):
+        self.settings["size"] = self.size()
+        self.show_rates()
+        self.save()
+
+    def rate_changed(self, _event=None):
+        text = self.rate.get()
+        self.settings["rate"] = None if text == HIGHEST else int(text.split()[0])
+        self.save()
+
+    def startup_changed(self):
         try:
-            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-            key, mods = data["key"], [m for m in data["mods"] if m in MODIFIERS]
-            if key in KEY_NAMES:
-                return key, mods, tuple(data["size"])
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-        return VK_F12, [], None
+            set_startup(self.startup.get())
+        except OSError as error:
+            self.startup.set(startup_enabled())
+            self.status.set(f"Could not change startup: {error}")
 
     def save(self):
-        data = {"key": self.key, "mods": self.mods, "size": self.sizes[self.choice.get()]}
+        self.settings.update(key=self.key, mods=self.mods, minimized=self.minimized.get(),
+                             sound=self.sound.get())
         try:
-            SETTINGS_FILE.write_text(json.dumps(data), encoding="utf-8")
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            # Replace in one step so a crash cannot leave a half-written file.
+            temporary = SETTINGS_FILE.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            temporary.replace(SETTINGS_FILE)
         except OSError as error:
             self.status.set(f"Could not save settings: {error}")
 
@@ -440,7 +558,9 @@ class App:
         if time.monotonic() - self.last_toggle < 0.7:
             return
         try:
-            self.status.set(self.toggler.toggle(self.sizes[self.choice.get()]))
+            self.status.set(self.toggler.toggle(self.size(), self.settings["rate"]))
+            if self.sound.get():
+                winsound.MessageBeep()
         except RuntimeError as error:
             self.status.set(str(error))
         self.last_toggle = time.monotonic()
@@ -456,13 +576,14 @@ def check():
     toggler = Toggler()
     print("Display:", toggler.device, "on", toggler.adapter)
     print("Native: ", size_of(toggler.native), toggler.native.dmDisplayFrequency, "Hz")
-    for size, mode in sorted(toggler.modes.items(), reverse=True):
-        try:
-            set_mode(toggler.device, mode, test=True)
-            result = "ok"
-        except RuntimeError as error:
-            result = str(error)
-        print(f"  {size[0]}x{size[1]} @ {mode.dmDisplayFrequency} Hz: {result}")
+    for size, rates in sorted(toggler.modes.items(), reverse=True):
+        for rate, mode in sorted(rates.items(), reverse=True):
+            try:
+                set_mode(toggler.device, mode, test=True)
+                result = "ok"
+            except RuntimeError as error:
+                result = str(error)
+            print(f"  {size[0]}x{size[1]} @ {rate} Hz: {result}")
     if toggler.nvidia is None:
         print("NVIDIA: ", toggler.nvidia_error)
         return

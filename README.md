@@ -8,12 +8,14 @@ Press **F12** to go stretched. Press it again to go back to native.
 
 ## What it does
 
-- Changes your desktop to the resolution you picked, at the highest refresh rate available for it
+- Changes your desktop to the resolution and refresh rate you picked
 - Sets NVIDIA scaling for you, so the image fills the screen instead of showing black bars:
   - Mode: **Full-screen**
   - Scaling device: **GPU**
   - **Override the scaling mode**: on
 - Lets you bind any key, key combo or mouse side button
+- Can start with Windows, start minimized and play a sound when it switches
+- Remembers all your choices
 - Goes back to native when you close it
 
 ## Download
@@ -25,10 +27,21 @@ The exe is not code-signed, so Windows SmartScreen may warn about an unknown pub
 ## How to use
 
 1. Open the app and pick a resolution under **Switch to**. 1440x1080 is the default if your driver offers it.
-2. To change the hotkey, click the hotkey button and press a new key.
-3. Press the hotkey. Keep the window open or minimized while you play.
+2. Pick a **Refresh rate**, or leave it on **Highest available**.
+3. To change the hotkey, click the hotkey button and press a new key.
+4. Press the hotkey. Keep the window open or minimized while you play.
 
-Your choices are saved in `res_toggle_settings.json` next to the app.
+Your choices are saved in `%APPDATA%\TrueStretchedToggle\settings.json`, so they stay when you move or update the app.
+
+### Options
+
+| Option | What it does |
+|---|---|
+| Start with Windows | Opens the app when you sign in. If you move the exe, open it once so Windows gets the new location |
+| Start minimized | Opens in the taskbar instead of on screen |
+| Play a sound when switching | Plays the Windows alert sound on each switch |
+
+Before deleting the app, turn off **Start with Windows**.
 
 ### In your game
 
@@ -81,6 +94,10 @@ To build the exe:
 pip install pyinstaller
 python -m PyInstaller --onefile --windowed --name TrueStretchedToggle --icon icon.ico --add-data "icon.ico;." res_toggle.pyw
 ```
+
+## License
+
+[MIT](LICENSE)
 
 ---
 

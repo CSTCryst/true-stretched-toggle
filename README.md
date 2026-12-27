@@ -11,8 +11,7 @@ Press **F12** to go stretched. Press it again to go back to native.
 - Changes your desktop to the resolution and refresh rate you picked
 - Sets NVIDIA scaling for you, so the image fills the screen instead of showing black bars:
   - Mode: **Full-screen**
-  - Scaling device: **GPU**
-  - **Override the scaling mode**: on
+  - Scaling device: **Display** by default, or **GPU**
 - Lets you bind any key, key combo or mouse side button
 - Can start with Windows, start minimized and play a sound when it switches
 - Remembers all your choices
@@ -28,8 +27,9 @@ The exe is not code-signed, so Windows SmartScreen may warn about an unknown pub
 
 1. Open the app and pick a resolution under **Switch to**. 1440x1080 is the default if your driver offers it.
 2. Pick a **Refresh rate**, or leave it on **Highest available**.
-3. To change the hotkey, click the hotkey button and press a new key.
-4. Press the hotkey. Keep the window open or minimized while you play.
+3. Leave **Scale on** set to **Display**. Try **GPU** if the picture does not fill the screen.
+4. To change the hotkey, click the hotkey button and press a new key.
+5. Press the hotkey. Keep the window open or minimized while you play.
 
 Your choices are saved in `%APPDATA%\TrueStretchedToggle\settings.json`, so they stay when you move or update the app.
 
@@ -62,7 +62,7 @@ The list shows what your driver offers. Create a custom resolution in the NVIDIA
 |---|---|
 | Hotkey does nothing in game | If the game runs as administrator, run this app as administrator too |
 | F12 also takes a Steam screenshot | Change the hotkey in this app or in Steam |
-| Black bars | Check the game's display mode and aspect ratio settings above |
+| Black bars | Check the game's display mode and aspect ratio settings above, set your monitor's own menu to full/wide instead of aspect or 4:3, or change **Scale on** |
 | Stuck on the stretched resolution | Reopen the app and press the hotkey, or restart your PC |
 
 ## Limitations

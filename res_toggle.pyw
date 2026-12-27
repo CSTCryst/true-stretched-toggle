@@ -1,7 +1,6 @@
 """True Stretched Toggle: switch between native and stretched resolution with a hotkey.
 
-Also applies the NVIDIA scaling settings:
-    Mode: Full-screen | Device: GPU | Override the scaling mode: on
+Also sets NVIDIA scaling to full-screen, performed on the display or the GPU.
 
 Standard library only.
     pythonw res_toggle.pyw          open the GUI
@@ -165,12 +164,15 @@ class PathInfo(ctypes.Structure):
 
 
 SCALING_NAMES = {
-    0: "Default", 1: "Full-screen (no override)", 2: "Full-screen, GPU, override",
+    0: "Default", 1: "Full-screen, display", 2: "Full-screen, GPU, override",
     3: "No scaling, GPU, override", 5: "Aspect ratio, GPU, override",
     6: "Aspect ratio (no override)", 7: "No scaling (no override)",
     8: "Integer scaling",
 }
-FULLSCREEN_GPU_OVERRIDE = 2  # NV_SCALING_GPU_SCALING_TO_NATIVE
+# Label: NV_SCALING value. 1 is NV_SCALING_MONITOR_SCALING (the driver may still
+# scale if the monitor cannot accept the signal), 2 always scales on the GPU.
+SCALERS = {"Display": 1, "GPU": 2}
+DEFAULT_SCALER = "Display"
 VALIDATE_ONLY, SAVE = 1, 2
 
 
@@ -241,12 +243,12 @@ class Nvidia:
     def scaling(self, device):
         return self._read(device)[2].scaling
 
-    def set_fullscreen(self, device, flags=0):
-        """Apply full-screen GPU scaling with override, if not already active."""
+    def set_scaling(self, device, scaling, flags=0):
+        """Apply an NV_SCALING value, if not already active."""
         count, paths, details, _keep = self._read(device)
-        if details.scaling == FULLSCREEN_GPU_OVERRIDE and flags != VALIDATE_ONLY:
+        if details.scaling == scaling and flags != VALIDATE_ONLY:
             return
-        details.scaling = FULLSCREEN_GPU_OVERRIDE
+        details.scaling = scaling
         self._call(self._set, count, paths, flags)
 
 
@@ -280,32 +282,36 @@ class Toggler:
         if not self.is_native():
             set_mode(self.device, self.native)
 
-    def apply_scaling(self, flags=0):
+    def apply_scaling(self, scaling, flags=0):
         """Return an error message, or None on success."""
         if self.nvidia is None:
             self.connect_nvidia()  # the driver may not be ready right after sign-in
         if self.nvidia is None:
             return self.nvidia_error
         try:
-            self.nvidia.set_fullscreen(self.device, flags)
-            if self.nvidia.scaling(self.device) != FULLSCREEN_GPU_OVERRIDE:
-                return "driver did not keep the setting"
+            self.nvidia.set_scaling(self.device, scaling, flags)
+            current = self.nvidia.scaling(self.device)
+            if current != scaling:
+                return f"driver uses {SCALING_NAMES.get(current, current)} instead"
         except RuntimeError as error:
             return str(error)
         return None
 
-    def toggle(self, size, rate=None):
+    def toggle(self, size, rate=None, scaler=DEFAULT_SCALER):
         """Switch and return a status message. No rate means the highest."""
         if not self.is_native():
             self.restore()
             return "Native {}x{}".format(*size_of(self.native))
         if size == size_of(self.native):
             return "That is already the native resolution, pick another"
-        self.apply_scaling(SAVE)  # saved while native, so it persists safely
-        rates = self.modes[size]
+        self.apply_scaling(SCALERS[scaler], SAVE)  # saved while native, so it persists safely
+        self.modes = list_modes(self.device)  # can depend on the scaling device
+        rates = self.modes.get(size)
+        if not rates:
+            return f"{size[0]}x{size[1]} is not available with {scaler} scaling"
         mode = rates.get(rate) or rates[max(rates)]
         set_mode(self.device, mode)
-        error = self.apply_scaling()  # the driver can keep scaling per mode
+        error = self.apply_scaling(SCALERS[scaler])  # the driver can keep scaling per mode
         text = f"Active {size[0]}x{size[1]} @ {mode.dmDisplayFrequency} Hz"
         return f"{text}, but scaling failed: {error}" if error else text
 
@@ -389,11 +395,13 @@ def load_settings():
     if not isinstance(data, dict):
         data = {}
     size, mods, key, rate = (data.get(k) for k in ("size", "mods", "key", "rate"))
+    scaler = str(data.get("scaler"))
     if not (isinstance(key, int) and key in KEY_NAMES):
         key, mods = VK_F12, []
     return {
         "size": tuple(size) if isinstance(size, list) else None,
         "rate": rate if isinstance(rate, int) else None,
+        "scaler": scaler if scaler in SCALERS else DEFAULT_SCALER,
         "key": key,
         "mods": [m for m in MODIFIERS if m in mods] if isinstance(mods, list) else [],
         "minimized": data.get("minimized") is True,
@@ -459,8 +467,12 @@ class App:
                                       text=hotkey_name(self.key, self.mods))
         self.bind_button.grid(row=3, column=1, sticky="ew")
 
-        label(4, "Scaling")
-        ttk.Label(frame, text="Full-screen, GPU, override on").grid(row=4, column=1, sticky="w")
+        label(4, "Scale on")
+        self.scaler = tk.StringVar(value=self.settings["scaler"])
+        scaler_combo = ttk.Combobox(frame, textvariable=self.scaler,
+                                    values=list(SCALERS), state="readonly")
+        scaler_combo.grid(row=4, column=1, sticky="ew")
+        scaler_combo.bind("<<ComboboxSelected>>", self.save)
 
         self.startup = tk.BooleanVar(value=startup_enabled())
         self.minimized = tk.BooleanVar(value=self.settings["minimized"])
@@ -493,7 +505,7 @@ class App:
 
     def show_rates(self):
         """List the rates of the chosen resolution and select the saved one."""
-        rates = sorted(self.toggler.modes[self.size()], reverse=True)
+        rates = sorted(self.toggler.modes.get(self.size(), {}), reverse=True)
         self.rate_combo.config(values=[HIGHEST] + [f"{r} Hz" for r in rates])
         wanted = self.settings["rate"]
         self.rate.set(f"{wanted} Hz" if wanted in rates else HIGHEST)
@@ -515,8 +527,8 @@ class App:
             self.startup.set(startup_enabled())
             self.status.set(f"Could not change startup: {error}")
 
-    def save(self):
-        self.settings.update(key=self.key, mods=self.mods, minimized=self.minimized.get(),
+    def save(self, _event=None):
+        self.settings.update(scaler=self.scaler.get(), key=self.key, mods=self.mods, minimized=self.minimized.get(),
                              sound=self.sound.get())
         try:
             SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -558,7 +570,9 @@ class App:
         if time.monotonic() - self.last_toggle < 0.7:
             return
         try:
-            self.status.set(self.toggler.toggle(self.size(), self.settings["rate"]))
+            self.status.set(self.toggler.toggle(
+                self.size(), self.settings["rate"], self.scaler.get()))
+            self.show_rates()
             if self.sound.get():
                 winsound.MessageBeep()
         except RuntimeError as error:
@@ -590,10 +604,15 @@ def check():
     try:
         current = toggler.nvidia.scaling(toggler.device)
         print("Scaling:", SCALING_NAMES.get(current, current))
-        toggler.nvidia.set_fullscreen(toggler.device, VALIDATE_ONLY)
-        print("Full-screen + GPU + override: accepted by driver (dry run)")
     except RuntimeError as error:
         print("NVIDIA error:", error)
+        return
+    for scaler, value in SCALERS.items():
+        try:
+            toggler.nvidia.set_scaling(toggler.device, value, VALIDATE_ONLY)
+            print(f"Full-screen on {scaler}: accepted by driver (dry run)")
+        except RuntimeError as error:
+            print(f"Full-screen on {scaler}: {error}")
 
 
 def main():
